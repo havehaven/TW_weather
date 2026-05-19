@@ -150,28 +150,34 @@
             try {
                 const url2Day = `https://opendata.cwa.gov.tw/api/v1/rest/datastore/${apiId2Day}?Authorization=${apiKey}&locationName=${encodeURIComponent(selectedDistrict)}`;
                 const res2Day = await fetch(url2Day);
-                if (!res2Day.ok) throw new Error(`網路錯誤代碼 ${res2Day.status}`);
+                if (!res2Day.ok) throw new Error(`網路錯誤 ${res2Day.status}`);
                 const data2Day = await res2Day.json();
 
                 const url7Day = `https://opendata.cwa.gov.tw/api/v1/rest/datastore/${apiId7Day}?Authorization=${apiKey}&locationName=${encodeURIComponent(selectedDistrict)}`;
                 const res7Day = await fetch(url7Day);
-                if (!res7Day.ok) throw new Error(`網路錯誤代碼 ${res7Day.status}`);
+                if (!res7Day.ok) throw new Error(`網路錯誤 ${res7Day.status}`);
                 const data7Day = await res7Day.json();
 
-                // 兼容 boolean 與 string 兩種 success 格式
                 const success2 = data2Day.success === "true" || data2Day.success === true;
                 const success7 = data7Day.success === "true" || data7Day.success === true;
 
-                if (success2 && success7) {
-                    render3Hourly(data2Day.records.locations[0].location[0]);
-                    renderWeekly(data7Day.records.locations[0].location[0]);
-                } else {
-                    throw new Error("氣象署回傳狀態異常");
-                }
+                if (!success2 || !success7) throw new Error("氣象署回傳狀態異常");
+
+                // 防呆解析：確保即使氣象局沒傳特定陣列也不會崩潰
+                const locs2 = data2Day.records?.locations || data2Day.records?.location || [];
+                const loc2 = locs2?.[0]?.location?.[0] || locs2?.[0];
+                
+                const locs7 = data7Day.records?.locations || data7Day.records?.location || [];
+                const loc7 = locs7?.[0]?.location?.[0] || locs7?.[0];
+
+                if (!loc2) throw new Error("查無 2天預報資料");
+                if (!loc7) throw new Error("查無 1週預報資料");
+
+                render3Hourly(loc2);
+                renderWeekly(loc7);
+
             } catch (error) {
-                // 將具體錯誤顯示在畫面上，方便一眼抓錯
                 document.getElementById('currentWeatherDesc').textContent = `錯誤: ${error.message}`;
-                console.error("天氣載入發生錯誤:", error);
             }
         }
 
@@ -183,27 +189,31 @@
                 
                 const tempElement = elements.find(el => el.elementName === "T")?.time || [];
                 const wxElement = elements.find(el => el.elementName === "Wx")?.time || [];
-                const popElement = elements.find(el => el.elementName === "PoP6h")?.time || [];
+                const popElement = elements.find(el => el.elementName === "PoP6h" || el.elementName === "PoP12h")?.time || [];
 
-                if(tempElement.length === 0) throw new Error("缺少即時溫度資料");
-
-                document.getElementById('currentTemp').textContent = tempElement[0]?.elementValue[0]?.value || "--";
-                document.getElementById('currentWeatherDesc').textContent = wxElement[0]?.elementValue[0]?.value || "資料解析中";
+                document.getElementById('currentTemp').textContent = tempElement[0]?.elementValue?.[0]?.value || "--";
+                document.getElementById('currentWeatherDesc').textContent = wxElement[0]?.elementValue?.[0]?.value || "無資料";
 
                 let count = 0;
                 tempElement.forEach((tData, index) => {
-                    const dataTime = new Date(tData.dataTime);
+                    const dtStr = tData.dataTime || tData.startTime;
+                    if (!dtStr) return;
+                    
+                    const dataTime = new Date(dtStr);
                     const hour = dataTime.getHours();
+                    
                     if ([0, 3, 6, 9, 12, 15, 18, 21].includes(hour) && count < 12) {
-                        const temp = tData?.elementValue[0]?.value || "--";
-                        const wxCode = wxElement[index]?.elementValue[1]?.value || "01";
+                        // 終極防護：所有陣列讀取都加上 ?.[0] 避免 undefined
+                        const temp = tData.elementValue?.[0]?.value || "--";
+                        const wxCode = wxElement[index]?.elementValue?.[1]?.value || "01";
                         
                         const popData = popElement.find(p => {
+                            if (!p.startTime || !p.endTime) return false;
                             const start = new Date(p.startTime);
                             const end = new Date(p.endTime);
                             return dataTime >= start && dataTime < end;
                         });
-                        const pop = popData ? popData.elementValue[0].value : "--";
+                        const pop = popData?.elementValue?.[0]?.value || "--";
                         
                         const displayTime = `${dataTime.getDate() === new Date().getDate() ? "今" : "明"} ${String(hour).padStart(2, '0')}:00`;
 
@@ -215,7 +225,7 @@
                     }
                 });
             } catch(e) {
-                throw new Error(`3小時預報異常 (${e.message})`);
+                throw new Error(`解析3小時預報時發生錯誤`);
             }
         }
 
@@ -228,18 +238,21 @@
                 const minTempEl = elements.find(el => el.elementName === "MinT")?.time || [];
                 const maxTempEl = elements.find(el => el.elementName === "MaxT")?.time || [];
                 const wxEl = elements.find(el => el.elementName === "Wx")?.time || [];
-                const popEl = elements.find(el => el.elementName === "PoP12h")?.time || [];
+                const popEl = elements.find(el => el.elementName === "PoP12h" || el.elementName === "PoP24h")?.time || [];
                 const dayOfWeek = ["日", "一", "二", "三", "四", "五", "六"];
 
                 let dayCount = 0;
                 minTempEl.forEach((item, index) => {
+                    if (!item.startTime) return;
                     const startTime = new Date(item.startTime);
+                    
                     if (startTime.getHours() === 6 && dayCount < 7) {
-                        const minT = item?.elementValue[0]?.value || "--";
-                        const maxT = maxTempEl[index]?.elementValue[0]?.value || "--";
-                        const wxDesc = wxEl[index]?.elementValue[0]?.value || "--";
-                        const wxCode = wxEl[index]?.elementValue[1]?.value || "01";
-                        const pop = popEl[index]?.elementValue[0]?.value || "--";
+                        // 終極防護：所有陣列讀取都加上 ?.[0] 避免 undefined
+                        const minT = item.elementValue?.[0]?.value || "--";
+                        const maxT = maxTempEl[index]?.elementValue?.[0]?.value || "--";
+                        const wxDesc = wxEl[index]?.elementValue?.[0]?.value || "--";
+                        const wxCode = wxEl[index]?.elementValue?.[1]?.value || "01";
+                        const pop = popEl[index]?.elementValue?.[0]?.value || "--";
 
                         const row = document.createElement('div');
                         row.className = "flex items-center justify-between py-3 px-2 text-sm";
@@ -260,7 +273,7 @@
                     }
                 });
             } catch(e) {
-                throw new Error(`一週預報異常 (${e.message})`);
+                throw new Error(`解析一週預報時發生錯誤`);
             }
         }
     </script>
