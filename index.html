@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>極簡天氣預報</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        body { background-color: #030712; color: #f3f4f6; }
+    </style>
+</head>
+<body class="min-h-screen font-sans antialiased">
+
+    <div class="max-w-md mx-auto p-4 space-y-6 pb-12">
+        
+        <!-- API 設定區 -->
+        <header class="bg-gray-900 rounded-2xl p-4 shadow-xl border border-gray-800">
+            <details class="group">
+                <summary class="list-none flex justify-between items-center cursor-pointer text-sm text-gray-400 font-medium">
+                    <span>⚙️ 氣象局 API 設定</span>
+                    <span class="group-open:rotate-180 transition-transform duration-200">▼</span>
+                </summary>
+                <div class="mt-3 space-y-2">
+                    <label class="block text-xs text-gray-400">中央氣象署授權碼 (CWA-XXXXX...)</label>
+                    <div class="flex gap-2">
+                        <input type="password" id="apiKeyInput" placeholder="請貼上您的 API 授權碼" 
+                            class="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 text-white">
+                        <button onclick="saveApiKey()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-xl text-sm font-medium transition">
+                            儲存
+                        </button>
+                    </div>
+                </div>
+            </details>
+        </header>
+
+        <!-- 地區選擇 -->
+        <section class="flex gap-2">
+            <select id="citySelect" onchange="onCityChange()" class="flex-1 bg-gray-900 border border-gray-800 rounded-xl px-3 py-3 text-base font-medium focus:outline-none focus:border-indigo-500 appearance-none">
+                <option value="臺北市" data-id-2day="F-D0047-061" data-id-7day="F-D0047-063" selected>臺北市</option>
+                <option value="新北市" data-id-2day="F-D0047-069" data-id-7day="F-D0047-071">新北市</option>
+                <option value="桃園市" data-id-2day="F-D0047-005" data-id-7day="F-D0047-007">桃園市</option>
+                <option value="臺中市" data-id-2day="F-D0047-073" data-id-7day="F-D0047-075">臺中市</option>
+                <option value="臺南市" data-id-2day="F-D0047-077" data-id-7day="F-D0047-079">臺南市</option>
+                <option value="高雄市" data-id-2day="F-D0047-065" data-id-7day="F-D0047-067">高雄市</option>
+            </select>
+            <select id="districtSelect" onchange="fetchWeatherData()" class="flex-1 bg-gray-900 border border-gray-800 rounded-xl px-3 py-3 text-base font-medium focus:outline-none focus:border-indigo-500 appearance-none">
+            </select>
+        </section>
+
+        <!-- 主顯示區 -->
+        <main class="text-center py-4">
+            <h1 id="currentLocationTitle" class="text-3xl font-bold tracking-tight">臺北市內湖區</h1>
+            <p id="currentWeatherDesc" class="text-gray-400 mt-1 text-sm">請儲存 API 授權碼後載入數據</p>
+            <div class="mt-4 flex justify-center items-baseline gap-2">
+                <span id="currentTemp" class="text-6xl font-black tracking-tighter">--</span>
+                <span class="text-2xl font-medium text-gray-400">°C</span>
+            </div>
+        </main>
+
+        <!-- 3小時預報 -->
+        <section class="space-y-3">
+            <h2 class="text-lg font-bold flex items-center gap-2">🕒 3小時預報 <span class="text-xs font-normal text-gray-500">(03:00/06:00/09:00/12:00)</span></h2>
+            <div id="hourlyContainer" class="flex gap-3 overflow-x-auto pb-2 no-scrollbar snap-x">
+                <div class="text-gray-500 text-sm text-center py-4 w-full">等待載入中...</div>
+            </div>
+        </section>
+
+        <!-- 一週預報 -->
+        <section class="space-y-3">
+            <h2 class="text-lg font-bold flex items-center gap-2">📅 一週天氣預測</h2>
+            <div id="weeklyContainer" class="bg-gray-900 border border-gray-800 rounded-2xl p-2 divide-y divide-gray-800/60 shadow-xl">
+                <div class="text-gray-500 text-sm text-center py-4">等待載入中...</div>
+            </div>
+        </section>
+
+    </div>
+
+    <script>
+        const districtMap = {
+            "臺北市": ["內湖區", "大安區", "信義區", "中山區", "中正區", "松山區", "萬華區", "士林區", "北投區", "文山區", "南港區", "大同區"],
+            "新北市": ["板橋區", "新莊區", "中和區", "永和區", "三重區", "新店區", "土城區", "蘆洲區", "汐止區", "樹林區"],
+            "桃園市": ["桃園區", "中壢區", "平鎮區", "八德區", "楊梅區", "蘆竹區", "龜山區", "龍潭區"],
+            "臺中市": ["西屯區", "北屯區", "南屯區", "西區", "北區", "中區", "東區", "南區", "豐原區", "大里區"],
+            "臺南市": ["永康區", "安南區", "東區", "北區", "南區", "安平區", "中西區", "新營區"],
+            "高雄市": ["三民區", "鳳山區", "左營區", "前鎮區", "楠梓區", "苓雅區", "鼓山區", "新興區"]
+        };
+
+        function getWeatherEmoji(wxCode) {
+            const code = parseInt(wxCode);
+            if (code === 1) return "☀️";
+            if (code <= 3) return "⛅";
+            if (code <= 7) return "☁️";
+            if (code <= 22) return "🌧️";
+            return "☁️";
+        }
+
+        window.onload = function() {
+            const savedKey = localStorage.getItem('cwa_api_key');
+            if (savedKey) {
+                document.getElementById('apiKeyInput').value = savedKey;
+            }
+            initDistrictSelect("臺北市", "內湖區");
+            if (savedKey) fetchWeatherData();
+        };
+
+        function saveApiKey() {
+            const key = document.getElementById('apiKeyInput').value.trim();
+            if (key) {
+                localStorage.setItem('cwa_api_key', key);
+                alert('API 授權碼已儲存！');
+                fetchWeatherData();
+            }
+        }
+
+        function initDistrictSelect(cityName, defaultDistrict = "") {
+            const districtSelect = document.getElementById('districtSelect');
+            districtSelect.innerHTML = "";
+            const districts = districtMap[cityName] || [];
+            districts.forEach(dist => {
+                const opt = document.createElement('option');
+                opt.value = dist;
+                opt.textContent = dist;
+                if (dist === defaultDistrict) opt.selected = true;
+                districtSelect.appendChild(opt);
+            });
+        }
+
+        function onCityChange() {
+            const cityName = document.getElementById('citySelect').value;
+            initDistrictSelect(cityName);
+            fetchWeatherData();
+        }
+
+        async function fetchWeatherData() {
+            const apiKey = localStorage.getItem('cwa_api_key');
+            if (!apiKey) return;
+
+            const citySelect = document.getElementById('citySelect');
+            const selectedCity = citySelect.value;
+            const selectedDistrict = document.getElementById('districtSelect').value;
+            const apiId2Day = citySelect.options[citySelect.selectedIndex].getAttribute('data-id-2day');
+            const apiId7Day = citySelect.options[citySelect.selectedIndex].getAttribute('data-id-7day');
+
+            document.getElementById('currentLocationTitle').textContent = `${selectedCity}${selectedDistrict}`;
+            document.getElementById('currentWeatherDesc').textContent = "數據載入中...";
+
+            try {
+                const url2Day = `https://opendata.cwa.gov.tw/api/v1/rest/datastore/${apiId2Day}?Authorization=${apiKey}&locationName=${encodeURIComponent(selectedDistrict)}`;
+                const res2Day = await fetch(url2Day);
+                const data2Day = await res2Day.json();
+
+                const url7Day = `https://opendata.cwa.gov.tw/api/v1/rest/datastore/${apiId7Day}?Authorization=${apiKey}&locationName=${encodeURIComponent(selectedDistrict)}`;
+                const res7Day = await fetch(url7Day);
+                const data7Day = await res7Day.json();
+
+                if (data2Day.success === "true" && data7Day.success === "true") {
+                    render3Hourly(data2Day.records.locations[0].location[0]);
+                    renderWeekly(data7Day.records.locations[0].location[0]);
+                }
+            } catch (error) {
+                document.getElementById('currentWeatherDesc').textContent = "API 連線失敗";
+            }
+        }
+
+        function render3Hourly(locationData) {
+            const hourlyContainer = document.getElementById('hourlyContainer');
+            hourlyContainer.innerHTML = "";
+            const elements = locationData.weatherElement;
+            const tempElement = elements.find(el => el.elementName === "T").time;
+            const wxElement = elements.find(el => el.elementName === "Wx").time;
+            const popElement = elements.find(el => el.elementName === "PoP6h")?.time || [];
+
+            document.getElementById('currentTemp').textContent = tempElement[0].elementValue[0].value;
+            document.getElementById('currentWeatherDesc').textContent = wxElement[0].elementValue[0].value;
+
+            let count = 0;
+            tempElement.forEach((tData, index) => {
+                const dataTime = new Date(tData.dataTime);
+                const hour = dataTime.getHours();
+                if ([0, 3, 6, 9, 12, 15, 18, 21].includes(hour) && count < 12) {
+                    const temp = tData.elementValue[0].value;
+                    const wxCode = wxElement[index].elementValue[1].value;
+                    const popData = popElement.find(p => {
+                        const start = new Date(p.startTime);
+                        const end = new Date(p.endTime);
+                        return dataTime >= start && dataTime < end;
+                    });
+                    const pop = popData ? popData.elementValue[0].value : "0";
+                    const displayTime = `${dataTime.getDate() === new Date().getDate() ? "今" : "明"} ${String(hour).padStart(2, '0')}:00`;
+
+                    const card = document.createElement('div');
+                    card.className = "bg-gray-900 border border-gray-800 rounded-xl p-3 text-center min-w-[90px] snap-center flex-shrink-0 space-y-1 shadow-md";
+                    card.innerHTML = `<div class="text-[11px] text-gray-500">${displayTime}</div><div class="text-2xl">${getWeatherEmoji(wxCode)}</div><div class="text-base font-bold">${temp}°</div><div class="text-[11px] text-blue-400">💧 ${pop}%</div>`;
+                    hourlyContainer.appendChild(card);
+                    count++;
+                }
+            });
+        }
+
+        function renderWeekly(locationData) {
+            const weeklyContainer = document.getElementById('weeklyContainer');
+            weeklyContainer.innerHTML = "";
+            const elements = locationData.weatherElement;
+            const minTempEl = elements.find(el => el.elementName === "MinT").time;
+            const maxTempEl = elements.find(el => el.elementName === "MaxT").time;
+            const wxEl = elements.find(el => el.elementName === "Wx").time;
+            const popEl = elements.find(el => el.elementName === "PoP12h")?.time || [];
+            const dayOfWeek = ["日", "一", "二", "三", "四", "五", "六"];
+
+            let dayCount = 0;
+            minTempEl.forEach((item, index) => {
+                const startTime = new Date(item.startTime);
+                if (startTime.getHours() === 6 && dayCount < 7) {
+                    const row = document.createElement('div');
+                    row.className = "flex items-center justify-between py-3 px-2 text-sm";
+                    row.innerHTML = `
+                        <div class="w-16">
+                            <span class="font-bold">週${dayOfWeek[startTime.getDay()]}</span>
+                            <span class="block text-[10px] text-gray-500">${startTime.getMonth()+1}/${startTime.getDate()}</span>
+                        </div>
+                        <div class="flex-1 flex items-center gap-2">
+                            <span class="text-xl">${getWeatherEmoji(wxEl[index].elementValue[1].value)}</span>
+                            <span class="text-xs text-gray-400 truncate w-16">${wxEl[index].elementValue[0].value}</span>
+                        </div>
+                        <div class="w-12 text-blue-400 text-xs">💧 ${popEl[index]?.elementValue[0].value || 0}%</div>
+                        <div class="w-20 text-right font-mono text-xs"><span class="text-gray-100 font-bold">${maxTempEl[index].elementValue[0].value}°</span> / <span class="text-gray-500">${item.elementValue[0].value}°</span></div>
+                    `;
+                    weeklyContainer.appendChild(row);
+                    dayCount++;
+                }
+            });
+        }
+    </script>
+</body>
+</html>
