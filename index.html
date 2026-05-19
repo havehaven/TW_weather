@@ -89,6 +89,7 @@
 
         function getWeatherEmoji(wxCode) {
             const code = parseInt(wxCode);
+            if (isNaN(code)) return "☁️";
             if (code === 1) return "☀️";
             if (code <= 3) return "⛅";
             if (code <= 7) return "☁️";
@@ -149,88 +150,118 @@
             try {
                 const url2Day = `https://opendata.cwa.gov.tw/api/v1/rest/datastore/${apiId2Day}?Authorization=${apiKey}&locationName=${encodeURIComponent(selectedDistrict)}`;
                 const res2Day = await fetch(url2Day);
+                if (!res2Day.ok) throw new Error(`網路錯誤代碼 ${res2Day.status}`);
                 const data2Day = await res2Day.json();
 
                 const url7Day = `https://opendata.cwa.gov.tw/api/v1/rest/datastore/${apiId7Day}?Authorization=${apiKey}&locationName=${encodeURIComponent(selectedDistrict)}`;
                 const res7Day = await fetch(url7Day);
+                if (!res7Day.ok) throw new Error(`網路錯誤代碼 ${res7Day.status}`);
                 const data7Day = await res7Day.json();
 
-                if (data2Day.success === "true" && data7Day.success === "true") {
+                // 兼容 boolean 與 string 兩種 success 格式
+                const success2 = data2Day.success === "true" || data2Day.success === true;
+                const success7 = data7Day.success === "true" || data7Day.success === true;
+
+                if (success2 && success7) {
                     render3Hourly(data2Day.records.locations[0].location[0]);
                     renderWeekly(data7Day.records.locations[0].location[0]);
+                } else {
+                    throw new Error("氣象署回傳狀態異常");
                 }
             } catch (error) {
-                document.getElementById('currentWeatherDesc').textContent = "API 連線失敗";
+                // 將具體錯誤顯示在畫面上，方便一眼抓錯
+                document.getElementById('currentWeatherDesc').textContent = `錯誤: ${error.message}`;
+                console.error("天氣載入發生錯誤:", error);
             }
         }
 
         function render3Hourly(locationData) {
-            const hourlyContainer = document.getElementById('hourlyContainer');
-            hourlyContainer.innerHTML = "";
-            const elements = locationData.weatherElement;
-            const tempElement = elements.find(el => el.elementName === "T").time;
-            const wxElement = elements.find(el => el.elementName === "Wx").time;
-            const popElement = elements.find(el => el.elementName === "PoP6h")?.time || [];
+            try {
+                const hourlyContainer = document.getElementById('hourlyContainer');
+                hourlyContainer.innerHTML = "";
+                const elements = locationData.weatherElement || [];
+                
+                const tempElement = elements.find(el => el.elementName === "T")?.time || [];
+                const wxElement = elements.find(el => el.elementName === "Wx")?.time || [];
+                const popElement = elements.find(el => el.elementName === "PoP6h")?.time || [];
 
-            document.getElementById('currentTemp').textContent = tempElement[0].elementValue[0].value;
-            document.getElementById('currentWeatherDesc').textContent = wxElement[0].elementValue[0].value;
+                if(tempElement.length === 0) throw new Error("缺少即時溫度資料");
 
-            let count = 0;
-            tempElement.forEach((tData, index) => {
-                const dataTime = new Date(tData.dataTime);
-                const hour = dataTime.getHours();
-                if ([0, 3, 6, 9, 12, 15, 18, 21].includes(hour) && count < 12) {
-                    const temp = tData.elementValue[0].value;
-                    const wxCode = wxElement[index].elementValue[1].value;
-                    const popData = popElement.find(p => {
-                        const start = new Date(p.startTime);
-                        const end = new Date(p.endTime);
-                        return dataTime >= start && dataTime < end;
-                    });
-                    const pop = popData ? popData.elementValue[0].value : "0";
-                    const displayTime = `${dataTime.getDate() === new Date().getDate() ? "今" : "明"} ${String(hour).padStart(2, '0')}:00`;
+                document.getElementById('currentTemp').textContent = tempElement[0]?.elementValue[0]?.value || "--";
+                document.getElementById('currentWeatherDesc').textContent = wxElement[0]?.elementValue[0]?.value || "資料解析中";
 
-                    const card = document.createElement('div');
-                    card.className = "bg-gray-900 border border-gray-800 rounded-xl p-3 text-center min-w-[90px] snap-center flex-shrink-0 space-y-1 shadow-md";
-                    card.innerHTML = `<div class="text-[11px] text-gray-500">${displayTime}</div><div class="text-2xl">${getWeatherEmoji(wxCode)}</div><div class="text-base font-bold">${temp}°</div><div class="text-[11px] text-blue-400">💧 ${pop}%</div>`;
-                    hourlyContainer.appendChild(card);
-                    count++;
-                }
-            });
+                let count = 0;
+                tempElement.forEach((tData, index) => {
+                    const dataTime = new Date(tData.dataTime);
+                    const hour = dataTime.getHours();
+                    if ([0, 3, 6, 9, 12, 15, 18, 21].includes(hour) && count < 12) {
+                        const temp = tData?.elementValue[0]?.value || "--";
+                        const wxCode = wxElement[index]?.elementValue[1]?.value || "01";
+                        
+                        const popData = popElement.find(p => {
+                            const start = new Date(p.startTime);
+                            const end = new Date(p.endTime);
+                            return dataTime >= start && dataTime < end;
+                        });
+                        const pop = popData ? popData.elementValue[0].value : "--";
+                        
+                        const displayTime = `${dataTime.getDate() === new Date().getDate() ? "今" : "明"} ${String(hour).padStart(2, '0')}:00`;
+
+                        const card = document.createElement('div');
+                        card.className = "bg-gray-900 border border-gray-800 rounded-xl p-3 text-center min-w-[90px] snap-center flex-shrink-0 space-y-1 shadow-md";
+                        card.innerHTML = `<div class="text-[11px] text-gray-500">${displayTime}</div><div class="text-2xl">${getWeatherEmoji(wxCode)}</div><div class="text-base font-bold">${temp}°</div><div class="text-[11px] text-blue-400">💧 ${pop}%</div>`;
+                        hourlyContainer.appendChild(card);
+                        count++;
+                    }
+                });
+            } catch(e) {
+                throw new Error(`3小時預報異常 (${e.message})`);
+            }
         }
 
         function renderWeekly(locationData) {
-            const weeklyContainer = document.getElementById('weeklyContainer');
-            weeklyContainer.innerHTML = "";
-            const elements = locationData.weatherElement;
-            const minTempEl = elements.find(el => el.elementName === "MinT").time;
-            const maxTempEl = elements.find(el => el.elementName === "MaxT").time;
-            const wxEl = elements.find(el => el.elementName === "Wx").time;
-            const popEl = elements.find(el => el.elementName === "PoP12h")?.time || [];
-            const dayOfWeek = ["日", "一", "二", "三", "四", "五", "六"];
+            try {
+                const weeklyContainer = document.getElementById('weeklyContainer');
+                weeklyContainer.innerHTML = "";
+                const elements = locationData.weatherElement || [];
+                
+                const minTempEl = elements.find(el => el.elementName === "MinT")?.time || [];
+                const maxTempEl = elements.find(el => el.elementName === "MaxT")?.time || [];
+                const wxEl = elements.find(el => el.elementName === "Wx")?.time || [];
+                const popEl = elements.find(el => el.elementName === "PoP12h")?.time || [];
+                const dayOfWeek = ["日", "一", "二", "三", "四", "五", "六"];
 
-            let dayCount = 0;
-            minTempEl.forEach((item, index) => {
-                const startTime = new Date(item.startTime);
-                if (startTime.getHours() === 6 && dayCount < 7) {
-                    const row = document.createElement('div');
-                    row.className = "flex items-center justify-between py-3 px-2 text-sm";
-                    row.innerHTML = `
-                        <div class="w-16">
-                            <span class="font-bold">週${dayOfWeek[startTime.getDay()]}</span>
-                            <span class="block text-[10px] text-gray-500">${startTime.getMonth()+1}/${startTime.getDate()}</span>
-                        </div>
-                        <div class="flex-1 flex items-center gap-2">
-                            <span class="text-xl">${getWeatherEmoji(wxEl[index].elementValue[1].value)}</span>
-                            <span class="text-xs text-gray-400 truncate w-16">${wxEl[index].elementValue[0].value}</span>
-                        </div>
-                        <div class="w-12 text-blue-400 text-xs">💧 ${popEl[index]?.elementValue[0].value || 0}%</div>
-                        <div class="w-20 text-right font-mono text-xs"><span class="text-gray-100 font-bold">${maxTempEl[index].elementValue[0].value}°</span> / <span class="text-gray-500">${item.elementValue[0].value}°</span></div>
-                    `;
-                    weeklyContainer.appendChild(row);
-                    dayCount++;
-                }
-            });
+                let dayCount = 0;
+                minTempEl.forEach((item, index) => {
+                    const startTime = new Date(item.startTime);
+                    if (startTime.getHours() === 6 && dayCount < 7) {
+                        const minT = item?.elementValue[0]?.value || "--";
+                        const maxT = maxTempEl[index]?.elementValue[0]?.value || "--";
+                        const wxDesc = wxEl[index]?.elementValue[0]?.value || "--";
+                        const wxCode = wxEl[index]?.elementValue[1]?.value || "01";
+                        const pop = popEl[index]?.elementValue[0]?.value || "--";
+
+                        const row = document.createElement('div');
+                        row.className = "flex items-center justify-between py-3 px-2 text-sm";
+                        row.innerHTML = `
+                            <div class="w-16">
+                                <span class="font-bold">週${dayOfWeek[startTime.getDay()]}</span>
+                                <span class="block text-[10px] text-gray-500">${startTime.getMonth()+1}/${startTime.getDate()}</span>
+                            </div>
+                            <div class="flex-1 flex items-center gap-2">
+                                <span class="text-xl">${getWeatherEmoji(wxCode)}</span>
+                                <span class="text-xs text-gray-400 truncate w-16">${wxDesc}</span>
+                            </div>
+                            <div class="w-12 text-blue-400 text-xs">💧 ${pop}%</div>
+                            <div class="w-20 text-right font-mono text-xs"><span class="text-gray-100 font-bold">${maxT}°</span> / <span class="text-gray-500">${minT}°</span></div>
+                        `;
+                        weeklyContainer.appendChild(row);
+                        dayCount++;
+                    }
+                });
+            } catch(e) {
+                throw new Error(`一週預報異常 (${e.message})`);
+            }
         }
     </script>
 </body>
